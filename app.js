@@ -46,6 +46,7 @@
     myVotes: {},
     live: [],          // активные отметки, которые мне видны (мои и друзей)
     history: [],
+    passRows: [],      // все мои отметки, где я что-то выпил, — из них паспорт со штампами
     stats: null,
     loading: !!sb,
     busy: false,
@@ -282,22 +283,29 @@
     state.stats = await call(sb.rpc('my_stats'));
   }
   async function loadMine() {
-    const [hist, votes] = await Promise.all([
+    const [hist, votes, , pass] = await Promise.all([
       call(sb.from('sessions')
         .select('id,user_id,pub_id,started_at,ended_at,drinks(size,kind,created_at)')
         .eq('user_id', me()).not('ended_at', 'is', null)
         .order('started_at', { ascending: false }).limit(10)),
       call(sb.from('pub_votes').select('pub_id,vote')),
       loadStats(),
+      // для паспорта: все мои отметки (только пивная, время и что выпито)
+      call(sb.from('sessions').select('id,pub_id,started_at,drinks(kind)')
+        .eq('user_id', me()).order('started_at', { ascending: true }).limit(1000)),
     ]);
     state.history = hist.map(fromSessionRow).filter(s => s.drinks.length);
+    state.passRows = pass.map(r => {
+      const d = r.drinks || [];
+      return { id: r.id, pubId: r.pub_id, at: Date.parse(r.started_at), beers: d.filter(x => x.kind !== 'shot').length, drinks: d.length };
+    }).filter(r => r.drinks > 0);
     state.myVotes = {};
     votes.forEach(v => { state.myVotes[v.pub_id] = v.vote; });
   }
 
   async function setUser(user) {
     state.user = user;
-    Object.assign(state, { profile: null, friends: [], live: [], publicLive: [], history: [], stats: null, myVotes: {}, armed: null, eventForm: null,
+    Object.assign(state, { profile: null, friends: [], live: [], publicLive: [], history: [], passRows: [], stats: null, myVotes: {}, armed: null, eventForm: null,
       personMenu: null, reported: new Set(), blocks: [] });
     if (!user) { state.loading = false; render(); return; }
     state.loading = true;
@@ -362,10 +370,17 @@
     const s = mySession();
     if (!s) return toast(t('err_no_session'));
     const drink = { kind, size, at: Date.now() };
+    const before = passport();
     s.drinks.push(drink);                      // сразу показываем, потом сохраняем
     buzz();
     render();
-    toast(`${kind === 'shot' ? '🥃' : '🍺'} ${tally(s.drinks)}`);
+    // первое пиво в новой пивной — штамп в паспорт, а может, и новый значок
+    const after = passport();
+    const badge = PASS_BADGES.find(b => after.have[b.of] >= b.need && before.have[b.of] < b.need);
+    const pub = pubById(s.pubId);
+    toast(badge ? t('pass_new_badge', { b: `${badge.icon} ${badgeLabel(badge)}` })
+      : pub && !before.ids.has(pub.id) ? t('pass_new_stamp', { pub: pub.name })
+      : `${kind === 'shot' ? '🥃' : '🍺'} ${tally(s.drinks)}`);
     try {
       await call(sb.rpc('add_drink', { p_size: size, p_kind: kind }));
       await loadStats();
@@ -492,6 +507,7 @@
   function renderMarkers() {
     pubLayer.clearLayers();
     const mine = mySession();
+    const stamped = passport().ids;               // где у меня уже есть штамп — галочка на метке
     state.pubs.forEach(p => {
       const n = drinkersAt(p.id).length;
       const ev = activeEvent(p.id);
@@ -500,6 +516,7 @@
         p.source.type === 'user' ? 'pin-user' : '',
         ev ? 'pin-event' : soon ? 'pin-soon' : '',
         mine && mine.pubId === p.id ? 'pin-mine' : '',
+        stamped.has(p.id) ? 'pin-stamped' : '',
         state.selectedId === p.id ? 'pin-active' : ''].join(' ');
       const icon = L.divIcon({
         className: '',
@@ -725,6 +742,135 @@
         <button class="btn btn-primary" data-action="checkin" data-id="${esc(p.id)}">${t('drinking_here_btn')}</button>
         <button class="btn btn-ghost" data-action="near-dismiss">${t('not_here')}</button>
       </div></div>`;
+  }
+
+  // ---------- паспорт пивных ----------
+  // Штамп — за каждую пивную, где я отметился и записал хотя бы одно пиво или стопку
+  // (так же считает «пивные» в статистике my_stats). Значки — за количество.
+  const PASS_BADGES = [
+    { id: 'first', icon: '🎫', of: 'pubs', need: 1 },
+    { id: 'pubs5', icon: '🍺', of: 'pubs', need: 5 },
+    { id: 'pubs10', icon: '🍻', of: 'pubs', need: 10 },
+    { id: 'pubs25', icon: '🏆', of: 'pubs', need: 25 },
+    { id: 'pubs50', icon: '👑', of: 'pubs', need: 50 },
+    { id: 'cities3', icon: '🗺', of: 'cities', need: 3 },
+    { id: 'cities10', icon: '🚆', of: 'cities', need: 10 },
+    { id: 'brands5', icon: '🏭', of: 'brands', need: 5 },
+    { id: 'regular', icon: '🪑', of: 'regular', need: 5 },
+  ];
+  const STAMP_INKS = ['#9A6400', '#1F7A4A', '#2A7DE1', '#AD1457', '#6A3FB5', '#B3261E'];
+  const hashOf = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+  const fmtDay = ts => new Date(ts).toLocaleDateString(I18N.locale, { day: 'numeric', month: 'numeric', year: '2-digit' });
+
+  function badgeLabel(b) {
+    if (b.id === 'first') return t('b_first');
+    if (b.id === 'regular') return t('b_regular');
+    if (b.of === 'pubs') return `${b.need} ${tn('w_pubs', b.need)}`;
+    return tn(b.of === 'cities' ? 'n_cities' : 'n_brands', b.need);
+  }
+
+  function passport() {
+    const empty = { stamps: [], ids: new Set(), have: { pubs: 0, cities: 0, brands: 0, regular: 0 } };
+    if (!state.user) return empty;
+    // текущая отметка — из живых данных: штамп появляется сразу после первого пива
+    const live = mySession();
+    const rows = state.passRows.filter(r => !live || r.id !== live.id);
+    if (live && live.drinks.length) rows.push({ id: live.id, pubId: live.pubId, at: live.startedAt, beers: countBeers(live.drinks) });
+    const byPub = new Map();
+    rows.forEach(r => {
+      const pub = pubById(r.pubId);
+      if (!pub) return;
+      const s = byPub.get(pub.id) || { pub, first: r.at, visits: 0, beers: 0 };
+      s.first = Math.min(s.first, r.at);
+      s.visits += 1;
+      s.beers += r.beers;
+      byPub.set(pub.id, s);
+    });
+    const stamps = [...byPub.values()].sort((a, b) => a.first - b.first);
+    stamps.forEach((s, i) => { s.no = i + 1; });
+    // «Pilsner Urquell, Gambrinus» — это две марки
+    const distinct = list => new Set(list.map(v => v.trim().toLowerCase()).filter(Boolean)).size;
+    return {
+      stamps,
+      ids: new Set(byPub.keys()),
+      have: {
+        pubs: stamps.length,
+        cities: distinct(stamps.map(s => s.pub.city || '')),
+        brands: distinct([].concat(...stamps.map(s => String(s.pub.brand || '').split(',')))),
+        regular: stamps.reduce((m, s) => Math.max(m, s.visits), 0),
+      },
+    };
+  }
+
+  function passBadges(have) {
+    return `<div class="badges">${PASS_BADGES.map(b => {
+      const n = Math.min(have[b.of] || 0, b.need);
+      const ok = n >= b.need;
+      return `<div class="badge-tile${ok ? ' earned' : ''}">
+        <div class="badge-ico" aria-hidden="true">${b.icon}</div>
+        <div class="badge-name">${esc(badgeLabel(b))}</div>
+        ${b.id === 'regular' ? `<div class="badge-hint">${t('b_regular_desc', { n: b.need })}</div>` : ''}
+        <div class="badge-prog">${ok ? `✓ ${t('pass_earned')}` : `${n} / ${b.need}`}</div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+
+  function stampHTML(s) {
+    const h = hashOf(s.pub.id);
+    const label = `${s.pub.name}, ${fmtDay(s.first)}${s.visits > 1 ? `, ×${s.visits}` : ''}`;
+    return `<button class="stamp" data-action="select-pub" data-id="${esc(s.pub.id)}" aria-label="${esc(label)}"
+        style="--ink:${STAMP_INKS[h % STAMP_INKS.length]};--r:${(h % 11) - 5}deg">
+      <span class="stamp-no">#${s.no}</span>
+      <span class="stamp-name" lang="cs">${esc(s.pub.name)}</span>
+      <span class="stamp-date">${fmtDay(s.first)}</span>
+      ${s.visits > 1 ? `<span class="stamp-x">×${s.visits}</span>` : ''}
+    </button>`;
+  }
+
+  // ближайшие пивные, где штампа ещё нет
+  function passNextHTML(ids) {
+    const ref = refPoint();
+    const rows = state.pubs.filter(p => !ids.has(p.id))
+      .map(p => ({ p, d: distance(ref, p) }))
+      .sort((a, b) => a.d - b.d).slice(0, 3);
+    if (!rows.length) return '';
+    return `<div class="card">
+      <h3>${t(state.myPos ? 'pass_next_h' : 'pass_next_map_h')}</h3>
+      <ul class="list">${rows.map(({ p, d }) => `<li class="item" role="button" tabindex="0" data-action="select-pub" data-id="${esc(p.id)}">
+          <div class="ico ico-stamp">🎫</div>
+          <div class="main"><div class="title">${esc(p.name)}</div><div class="sub">${esc(p.city || t('country'))} · ${esc(p.brand || t('no_brand'))}</div></div>
+          <div class="meta">${fmtDist(d)}</div>
+        </li>`).join('')}</ul>
+      ${state.myPos ? '' : `<button class="btn mt" data-action="locate">📍 ${t('pass_locate')}</button>`}
+    </div>`;
+  }
+
+  function viewPass() {
+    if (!sb) return `<div class="view"><h2>🎫 ${t('pass_h')}</h2>${offlineNote()}</div>`;
+    if (state.loading) return `<div class="view"><p class="muted">${t('loading')}</p></div>`;
+    const P = passport();
+    const total = state.pubs.length;
+    const pct = total ? Math.round(P.have.pubs / total * 100) : 0;
+    return `<div class="view">
+      <h2>🎫 ${t('pass_h')}</h2>
+      <p class="muted">${t('pass_how')}</p>
+      ${state.user ? `<div class="card pass-head">
+          <div class="big">${P.have.pubs} <span class="pass-of">${tn('pass_of_total', total)}</span></div>
+          <div class="pass-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${P.have.pubs}"><span style="width:${P.have.pubs ? Math.max(pct, 2) : 0}%"></span></div>
+          <div class="muted">${tn('n_cities', P.have.cities)} · ${tn('n_brands', P.have.brands)}</div>
+        </div>`
+        : `<div class="card">
+          <p class="muted">${t('pass_login')}</p>
+          <button class="btn btn-primary" data-action="tab" data-tab="me">${t('login_or_signup')}</button>
+        </div>`}
+      <div class="card"><h3>${t('pass_badges_h')}</h3>${passBadges(P.have)}</div>
+      ${state.user ? `<div class="card">
+          <h3>${t('pass_stamps_h')}</h3>
+          ${P.stamps.length ? `<div class="stamps">${P.stamps.slice().reverse().map(stampHTML).join('')}</div>`
+            : `<p class="muted">${t('pass_empty')}</p>`}
+        </div>` : ''}
+      ${passNextHTML(P.ids)}
+    </div>`;
   }
 
   // ---------- экраны ----------
@@ -1166,6 +1312,7 @@
     }
 
     view.innerHTML = state.tab === 'nearby' ? viewNearby()
+      : state.tab === 'pass' ? viewPass()
       : state.tab === 'me' ? viewMe()
       : state.view === 'pub' ? viewPub()
       : state.view === 'add' ? viewAdd()
@@ -1203,7 +1350,12 @@
     $('#tagline').textContent = t('tagline');
     $('#map').setAttribute('aria-label', t('map_label'));
     $('#addHint').textContent = t('add_hint');
-    document.querySelectorAll('.tabs button').forEach(b => { b.textContent = t('tab_' + b.dataset.tab); });
+    // вкладка: значок сверху, подпись снизу — так четыре вкладки помещаются на узком телефоне
+    document.querySelectorAll('.tabs button').forEach(b => {
+      const label = t('tab_' + b.dataset.tab);
+      const sp = label.indexOf(' ');
+      b.innerHTML = `<span class="tab-ico" aria-hidden="true">${esc(label.slice(0, sp))}</span><span class="tab-txt">${esc(label.slice(sp + 1))}</span>`;
+    });
     const sel = $('#lang');
     if (!sel.options.length) {
       sel.innerHTML = I18N.LANGS.map(l => `<option value="${l.code}">${esc(l.name)}</option>`).join('');
@@ -1527,6 +1679,9 @@
 
   // ---------- старт ----------
   async function boot() {
+    // iPhone-приложение: светлый текст в строке состояния (шапка у нас тёмная)
+    const bar = plugin('StatusBar');
+    if (bar) bar.setStyle({ style: 'DARK' }).catch(() => {});
     render();
     if (!sb) return;
     try {

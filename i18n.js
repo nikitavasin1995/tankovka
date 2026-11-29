@@ -26,6 +26,7 @@ window.TK_I18N = (function () {
     lang_label: L('Jazyk', 'Language', 'Sprache', 'Язык', 'Мова'),
     tab_pubs: L('🗺 Hospody', '🗺 Pubs', '🗺 Kneipen', '🗺 Пивные', '🗺 Пивні'),
     tab_nearby: L('👥 Poblíž', '👥 Nearby', '👥 In der Nähe', '👥 Рядом', '👥 Поруч'),
+    tab_pass: L('🎫 Pas', '🎫 Passport', '🎫 Pass', '🎫 Паспорт', '🎫 Паспорт'),
     tab_me: L('🙂 Já', '🙂 Me', '🙂 Ich', '🙂 Я', '🙂 Я'),
     add_hint: L('Klepněte do mapy, kde hospoda je', 'Tap the map where the pub is', 'Tippe auf die Karte, wo die Kneipe ist', 'Нажмите на карту, где находится пивная', 'Натисніть на мапу, де розташована пивна'),
 
@@ -71,6 +72,51 @@ window.TK_I18N = (function () {
       { one: 'пивная', few: 'пивные', many: 'пивных', other: 'пивные' },
       { one: 'пивна', few: 'пивні', many: 'пивних', other: 'пивні' }),
     w_liters: L('litrů', 'litres', 'Liter', 'литров', 'літрів'),
+    n_cities: L(
+      { one: '{n} město', few: '{n} města', many: '{n} města', other: '{n} měst' },
+      { one: '{n} city', other: '{n} cities' },
+      { one: '{n} Stadt', other: '{n} Städte' },
+      { one: '{n} город', few: '{n} города', many: '{n} городов', other: '{n} города' },
+      { one: '{n} місто', few: '{n} міста', many: '{n} міст', other: '{n} міста' }),
+    n_brands: L(
+      { one: '{n} značka piva', few: '{n} značky piva', many: '{n} značky piva', other: '{n} značek piva' },
+      { one: '{n} beer brand', other: '{n} beer brands' },
+      { one: '{n} Biermarke', other: '{n} Biermarken' },
+      { one: '{n} марка пива', few: '{n} марки пива', many: '{n} марок пива', other: '{n} марки пива' },
+      { one: '{n} марка пива', few: '{n} марки пива', many: '{n} марок пива', other: '{n} марки пива' }),
+
+    // ---------- паспорт пивных ----------
+    pass_h: L('Hospodský pas', 'Pub passport', 'Kneipenpass', 'Паспорт пивных', 'Паспорт пивних'),
+    pass_how: L(
+      'Za každou novou hospodu dostanete razítko: zapište se v ní („Piju tady“) a přidejte aspoň jedno pivo nebo panáka. Za další hospody, města a značky piva přibývají odznaky.',
+      'You get a stamp for every new pub: check in there (“I’m drinking here”) and add at least one beer or shot. More pubs, cities and beer brands earn you badges.',
+      'Für jede neue Kneipe gibt’s einen Stempel: Check dort ein („Ich trinke hier“) und trag mindestens ein Bier oder einen Schnaps ein. Für mehr Kneipen, Städte und Biermarken gibt’s Abzeichen.',
+      'За каждую новую пивную — штамп: отметьтесь в ней («Я тут пью») и запишите хотя бы одно пиво или стопку. За новые пивные, города и марки пива — значки.',
+      'За кожну нову пивну — штамп: відмітьтеся в ній («Я тут п’ю») і запишіть хоча б одне пиво або чарку. За нові пивні, міста й марки пива — значки.'),
+    pass_of_total: L(
+      { one: 'z {n} hospody na mapě', few: 'z {n} hospod na mapě', many: 'z {n} hospod na mapě', other: 'z {n} hospod na mapě' },
+      { one: 'of {n} pub on the map', other: 'of {n} pubs on the map' },
+      { one: 'von {n} Kneipe auf der Karte', other: 'von {n} Kneipen auf der Karte' },
+      { one: 'из {n} пивной на карте', few: 'из {n} пивных на карте', many: 'из {n} пивных на карте', other: 'из {n} пивных на карте' },
+      { one: 'з {n} пивної на мапі', few: 'з {n} пивних на мапі', many: 'з {n} пивних на мапі', other: 'з {n} пивних на мапі' }),
+    pass_login: L('Přihlaste se a začněte sbírat razítka z hospod.', 'Log in to start collecting pub stamps.', 'Melde dich an und sammle Kneipenstempel.', 'Войдите, чтобы собирать штампы пивных.', 'Увійдіть, щоб збирати штампи пивних.'),
+    pass_badges_h: L('Odznaky', 'Badges', 'Abzeichen', 'Значки', 'Значки'),
+    pass_stamps_h: L('Razítka', 'Stamps', 'Stempel', 'Штампы', 'Штампи'),
+    pass_earned: L('získáno', 'earned', 'erreicht', 'получен', 'отримано'),
+    pass_empty: L(
+      'Zatím tu žádné razítko není. Zapište se v hospodě a přidejte první pivo — razítko se objeví hned.',
+      'No stamps yet. Check in at a pub and add your first beer — the stamp appears right away.',
+      'Noch keine Stempel. Check in einer Kneipe ein und trag dein erstes Bier ein – der Stempel erscheint sofort.',
+      'Штампов пока нет. Отметьтесь в пивной и запишите первое пиво — штамп появится сразу.',
+      'Штампів поки немає. Відмітьтеся в пивній і запишіть перше пиво — штамп з’явиться одразу.'),
+    pass_next_h: L('Nejbližší nová razítka', 'Nearest new stamps', 'Nächste neue Stempel', 'Ближайшие новые штампы', 'Найближчі нові штампи'),
+    pass_next_map_h: L('Nová razítka u středu mapy', 'New stamps near the map centre', 'Neue Stempel nahe der Kartenmitte', 'Новые штампы рядом с центром карты', 'Нові штампи біля центру мапи'),
+    pass_locate: L('Podle mé polohy', 'Use my location', 'Meinen Standort nutzen', 'По моему местоположению', 'За моїм розташуванням'),
+    pass_new_stamp: L('🎫 Nové razítko: {pub}', '🎫 New stamp: {pub}', '🎫 Neuer Stempel: {pub}', '🎫 Новый штамп: {pub}', '🎫 Новий штамп: {pub}'),
+    pass_new_badge: L('🏅 Nový odznak: {b}', '🏅 New badge: {b}', '🏅 Neues Abzeichen: {b}', '🏅 Новый значок: {b}', '🏅 Новий значок: {b}'),
+    b_first: L('První razítko', 'First stamp', 'Erster Stempel', 'Первый штамп', 'Перший штамп'),
+    b_regular: L('Štamgast', 'Regular', 'Stammgast', 'Завсегдатай', 'Завсідник'),
+    b_regular_desc: L('{n}× v jedné hospodě', '{n}× at one pub', '{n}× in einer Kneipe', '{n} раз в одной пивной', '{n} разів в одній пивній'),
 
     // ---------- ошибки ----------
     err_friend_not_found: L('Uživatel s tímto kódem neexistuje', 'No user with this code', 'Kein Nutzer mit diesem Code', 'Нет пользователя с таким кодом', 'Немає користувача з таким кодом'),
