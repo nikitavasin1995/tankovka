@@ -388,6 +388,7 @@ textarea.input { resize: vertical; min-height: 56px; font: inherit; }
 .person-menu { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 0 8px 50px; }
 .btn-report { color: var(--muted); font-size: 13px; }
 .ev-item .btn-report { margin-top: 4px; }
+.store-link { margin: -12px 0 -12px auto; padding: 12px 0; color: var(--brown); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .legal { margin-top: 18px; font-size: 12px; text-align: center; }
 .legal a { color: var(--muted); }
 .gate {

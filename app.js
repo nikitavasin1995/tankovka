@@ -904,7 +904,7 @@
 
   function viewList() {
     return `<div class="view">
-      <div class="row wrap"><span class="badge badge-tank">${t('only_tank_badge')}</span><span class="muted">${tn('n_places', state.pubs.length)}</span></div>
+      <div class="row wrap"><span class="badge badge-tank">${t('only_tank_badge')}</span><span class="muted">${tn('n_places', state.pubs.length)}</span>${appStoreLink()}</div>
       ${nearBanner()}
       <input id="search" class="input mt" type="search" placeholder="${t('search_ph')}" aria-label="${t('search_label')}" value="${esc(state.query)}">
       <div class="row wrap mt">
@@ -1164,15 +1164,31 @@
   const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
   const isIOS = () => !/Android/.test(navigator.userAgent) &&
     (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)); // iPad выдаёт себя за Mac
+  // приложение в App Store: ссылка без страны — Apple сама откроет магазин нужной страны
+  const APP_STORE = 'https://apps.apple.com/app/id6835953860';
+  const isAndroid = () => /Android/.test(navigator.userAgent);
+  const showAppStore = () => !NATIVE && !isStandalone() && !isAndroid();
+  // на iPhone ссылка сразу открывает App Store; новая вкладка осталась бы в Safari пустой
+  const storeTarget = () => isIOS() ? '' : ' target="_blank" rel="noopener"';
+  const appStoreLink = () => showAppStore()
+    ? `<a class="store-link" href="${APP_STORE}"${storeTarget()}>${t('appstore_short')}</a>` : '';
   function installCard() {
     if (NATIVE || isStandalone()) return '';
+    if (isIOS()) {
+      return `<div class="card">
+        <h3>${t('appstore_h')}</h3>
+        <p class="muted">${t('appstore_text')}</p>
+        <a class="btn btn-primary" href="${APP_STORE}"${storeTarget()}>${t('appstore_btn')}</a>
+      </div>`;
+    }
     const how = state.installPrompt
       ? `<button class="btn btn-primary" data-action="install">${t('install_btn')}</button>`
-      : `<p class="muted">${t(isIOS() ? 'install_ios' : 'install_other')}</p>`;
+      : `<p class="muted">${t('install_other')}</p>`;
     return `<div class="card">
       <h3>${t('install_h')}</h3>
       <p class="muted">${t('install_text')}</p>
       ${how}
+      ${showAppStore() ? `<p class="muted">${t('appstore_have')} <a href="${APP_STORE}"${storeTarget()}>${t('appstore_btn')}</a></p>` : ''}
     </div>`;
   }
 
