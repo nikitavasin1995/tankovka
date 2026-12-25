@@ -11,10 +11,16 @@
   --me: #2A7DE1;
   --panel-w: 390px;
   --top-h: 56px;
+  /* отступы от выреза и полосок: на Android их подставляет Capacitor, на iPhone — сам Safari */
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--brown);
@@ -31,13 +37,13 @@ a { color: var(--amber-dark); }
 /* ---------- верхняя панель ---------- */
 .topbar {
   /* в установленном приложении на iPhone шапка заходит под строку состояния */
-  height: calc(var(--top-h) + env(safe-area-inset-top, 0px));
+  height: calc(var(--top-h) + var(--sat));
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+  padding: var(--sat) max(16px, var(--sar)) 0 max(16px, var(--sal));
   background: var(--brown);
   color: #fff;
   z-index: 1001;
@@ -87,7 +93,7 @@ a { color: var(--amber-dark); }
 /* узкие телефоны: шапка компактнее, чтобы счётчик в «пилюле» не прятался */
 @media (max-width: 480px) { .chip-pub { display: none; } }
 @media (max-width: 400px) {
-  .topbar { gap: 8px; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+  .topbar { gap: 8px; padding-left: max(12px, var(--sal)); padding-right: max(12px, var(--sar)); }
   .brand { font-size: 16px; }
   .top-right { gap: 6px; }
   .chip { gap: 6px; padding-left: 9px; }
@@ -107,7 +113,9 @@ a { color: var(--amber-dark); }
   order: -1;
   width: var(--panel-w);
   flex: none;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: #fff;
   border-right: 1px solid var(--line);
 }
@@ -116,6 +124,11 @@ a { color: var(--amber-dark); }
   #map { flex: 1 1 42%; }
   .panel { order: 1; width: auto; flex: 1 1 58%; border-right: 0; border-top: 1px solid var(--line); }
 }
+
+.map-all { display: grid !important; place-items: center; }
+.map-all svg { width: 16px; height: 16px; }
+.geo-google { padding: 10px 0 4px; font-size: 14px; list-style: none; }
+.geo-google a { font-weight: 600; }
 
 .tabs {
   position: sticky; top: 0; z-index: 2;
@@ -134,7 +147,7 @@ a { color: var(--amber-dark); }
 .tab-txt { max-width: 100%; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tabs button.active { color: var(--brown); border-bottom-color: var(--amber); }
 
-.view { padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px)); }
+.view { padding: 14px 16px calc(24px + var(--sab)); }
 
 /* ---------- элементы ---------- */
 .row { display: flex; gap: 8px; align-items: center; }
@@ -148,11 +161,13 @@ a { color: var(--amber-dark); }
   border: 1px solid var(--line);
   border-radius: 10px;
   font: inherit;
+  font-size: 16px; /* меньше 16px — и iPhone увеличивает всю страницу при вводе */
   background: #fff;
   color: var(--brown);
 }
 .input:focus, .select:focus { outline: 2px solid var(--amber); outline-offset: 1px; }
 
+.field[hidden] { display: none; }
 .field { display: block; margin-top: 12px; font-weight: 600; font-size: 14px; }
 .field .input, .field .select, .field .emojis { margin-top: 6px; }
 .check { display: flex; gap: 8px; align-items: flex-start; margin: 14px 0; font-size: 14px; }
@@ -308,11 +323,13 @@ a { color: var(--amber-dark); }
   box-shadow: 0 2px 8px rgba(0, 0, 0, .25);
   pointer-events: none;
 }
+/* на телефоне подсказка не заходит под кнопки карты справа */
+@media (max-width: 899px) { .addhint { left: 12px; right: 64px; transform: none; white-space: normal; text-align: center; border-radius: 14px; } }
 @media (min-width: 900px) { .addhint { left: calc(var(--panel-w) + (100% - var(--panel-w)) / 2); } }
 .adding #map { cursor: crosshair; }
 
 .toast {
-  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: calc(24px + var(--sab)); transform: translateX(-50%);
   z-index: 2000;
   max-width: calc(100vw - 32px);
   padding: 10px 16px; border-radius: 10px;
@@ -388,6 +405,8 @@ textarea.input { resize: vertical; min-height: 56px; font: inherit; }
 .person-menu { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 0 8px 50px; }
 .btn-report { color: var(--muted); font-size: 13px; }
 .ev-item .btn-report { margin-top: 4px; }
+.btn-forgot { margin-left: 10px; text-decoration: underline; }
+.reset-h { margin: 0 0 6px; font-size: 18px; }
 .store-link { margin: -12px 0 -12px auto; padding: 12px 0; color: var(--brown); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .legal { margin-top: 18px; font-size: 12px; text-align: center; }
 .legal a { color: var(--muted); }

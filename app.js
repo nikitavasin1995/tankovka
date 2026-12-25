@@ -60,13 +60,15 @@
     pendingCheckin: null,
     pendingFriendCode: localStorage.getItem(PENDING_FRIEND_KEY),
     pickedEmoji: AVATARS[0],
-    authMode: 'signup',
+    authMode: 'signup', // signup | login | reset
+    reset: null,       // сброс пароля: { step: 'email' | 'code', email, sentAt, hold, verified }
     armed: null,       // кнопка «нажмите ещё раз» для опасных действий
     installPrompt: null, // событие браузера «можно установить» (Android/Chrome)
     editAvatar: false,   // открыт выбор аватара в профиле
     events: [],          // события и акции в пивных (текущие и на 7 дней вперёд)
     publicLive: [],      // отметки людей, которые показывают себя всем (не друзья)
     nearPubId: null,     // пивная рядом по GPS — предлагаем отметиться
+    brandOwn: false,     // в форме новой пивной выбрано «Другое» пиво
     onlyEvents: false,   // фильтр «только с событиями»
     eventForm: null,     // id пивной, для которой открыта форма нового события
     evKind: 'event',
@@ -162,7 +164,9 @@
     if (/already registered|already been registered|already exists/i.test(m)) return t('err_exists');
     if (/Password should be|password.*(short|characters)/i.test(m)) return t('err_short_pw');
     if (/valid email|invalid format|validate email/i.test(m)) return t('err_email');
-    if (/rate limit|too many/i.test(m)) return t('err_rate');
+    if (/rate limit|too many|security purposes/i.test(m)) return t('err_rate');
+    if (/token has expired|otp.*(expired|invalid)/i.test(m)) return t('err_code');
+    if (/error sending|not authorized/i.test(m)) return t('err_mail');
     if (/Email not confirmed/i.test(m)) return t('err_unconfirmed');
     if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return t('err_network');
     return t('err_generic', { m });
@@ -182,7 +186,7 @@
   const personById = id => (state.profile && state.profile.id === id) ? state.profile : state.friends.find(f => f.id === id);
 
   const fromPubRow = r => ({
-    id: r.id, name: r.name, address: r.address || '', city: r.city || '', brand: r.brand,
+    id: r.id, name: r.name, address: r.address || '', city: r.city || '', brand: r.brand, addedBy: r.added_by || null,
     lat: r.lat, lng: r.lng, source: { type: r.source_type, name: r.source_name, url: r.source_url },
   });
   const fromSessionRow = r => ({
@@ -250,7 +254,7 @@
 
   async function loadPubs() {
     const rows = await call(sb.from('pubs')
-      .select('id,name,address,city,brand,lat,lng,source_type,source_name,source_url')
+      .select('id,name,address,city,brand,lat,lng,source_type,source_name,source_url,added_by')
       .order('created_at'));
     state.pubs = rows.map(fromPubRow);
   }
@@ -480,7 +484,32 @@
   }
 
   // ---------- карта ----------
-  const map = L.map('map', { zoomControl: true }).setView([49.85, 15.4], 7);
+  const CZ_BOUNDS = [[48.55, 12.09], [51.06, 18.86]];
+  const map = L.map('map', { zoomControl: false }).setView([49.85, 15.4], 7);
+  // вся Чехия целиком: на телефоне подбираем масштаб точнее, чтобы страна заняла всю ширину
+  let wholeMap = false;
+  function showWholeMap() {
+    const { x, y } = map.getSize();
+    if (!x || !y) return;
+    const snap = map.options.zoomSnap;
+    if (x < 600) map.options.zoomSnap = 0.1;
+    map.fitBounds(CZ_BOUNDS, { animate: false, padding: [4, 4] });
+    map.options.zoomSnap = snap;
+    wholeMap = true;
+  }
+  map.on('movestart zoomstart', () => { wholeMap = false; });
+  // кнопки справа вверху: там Польша, а слева они закрывали бы пивные у Карловых Вар
+  L.control.zoom({ position: 'topright' }).addTo(map);
+  const allControl = L.control({ position: 'topright' });
+  allControl.onAdd = () => {
+    const box = L.DomUtil.create('div', 'leaflet-bar');
+    box.innerHTML = `<a href="#" id="mapAll" class="map-all" role="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></a>`;
+    L.DomEvent.disableClickPropagation(box);
+    L.DomEvent.on(box, 'click', e => { L.DomEvent.preventDefault(e); showWholeMap(); });
+    return box;
+  };
+  allControl.addTo(map);
+  showWholeMap();
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -561,6 +590,9 @@
   const GEO_URL = 'https://photon.komoot.io/api/';
   const CZ_BBOX = '12.09,48.55,18.86,51.06';
   const DRINK_PLACES = ['pub', 'bar', 'biergarten', 'restaurant', 'cafe', 'brewery', 'nightclub'];
+  // отдельный запрос «только заведения», чтобы улицы и деревни не вытесняли пивные с таким названием
+  const PUB_TAGS = ['amenity:pub', 'amenity:bar', 'amenity:biergarten', 'amenity:restaurant', 'amenity:cafe', 'craft:brewery']
+    .map(x => `&osm_tag=${x}`).join('');
   const geoCache = new Map();
   let geoTimer = null, geoCtrl = null, searchMarker = null;
 
@@ -579,15 +611,22 @@
     };
   }
 
+  // пивной нет в OpenStreetMap — найти её в Google Картах и перенести адрес сюда.
+  // Брать сами данные Google нельзя: их условия запрещают чужую карту и хранение названий и адресов.
+  const googleHint = g => g.target !== 'add' ? '' : `<li class="geo-google">${t('geo_missing')}
+      <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(g.query)}" target="_blank" rel="noopener" data-action="geo-google">${t('geo_google', { q: esc(g.query) })}</a>
+      <div class="muted">${t('geo_google_hint')}</div></li>`;
+
   function geoListHTML() {
     const g = state.geo;
     if (!g || g.status === 'idle') return '';
-    if (g.status !== 'done') return `<li class="muted geo-status">${t({ loading: 'geo_searching', empty: 'geo_none', error: 'geo_error' }[g.status])}</li>`;
+    if (g.status === 'loading') return `<li class="muted geo-status">${t('geo_searching')}</li>`;
+    if (g.status !== 'done') return `<li class="muted geo-status">${t({ empty: 'geo_none', error: 'geo_error' }[g.status])}</li>${googleHint(g)}`;
     return `<li class="geo-head">${t('geo_places')}</li>` + g.results.map((r, i) => `
       <li class="item geo-item" role="button" tabindex="0" data-action="geo-pick" data-i="${i}">
         <div class="ico">${r.drink ? '🍺' : '📍'}</div>
         <div class="main"><div class="title">${esc(r.title)}</div><div class="sub">${esc(r.sub)}</div></div>
-      </li>`).join('');
+      </li>`).join('') + googleHint(g);
   }
   function renderGeo() {
     const el = document.getElementById(state.geo && state.geo.target === 'add' ? 'geoListAdd' : 'geoList');
@@ -608,18 +647,32 @@
         if (!res) {
           if (geoCtrl) geoCtrl.abort();
           geoCtrl = new AbortController();
+          const signal = geoCtrl.signal;
+          // только примерный район карты (0,1° ≈ 10 км): точное место человека никуда не отправляем
           const c = map.getCenter();
-          const url = `${GEO_URL}?q=${encodeURIComponent(q)}&limit=8&bbox=${CZ_BBOX}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`;
-          const r = await fetch(url, { signal: geoCtrl.signal });
-          if (!r.ok) throw new Error('geo ' + r.status);
-          const data = await r.json();
+          const url = `${GEO_URL}?q=${encodeURIComponent(q)}&limit=10&bbox=${CZ_BBOX}&lat=${c.lat.toFixed(1)}&lon=${c.lng.toFixed(1)}`;
+          const ask = async u => {
+            const r = await fetch(u, { signal });
+            if (!r.ok) throw new Error('geo ' + r.status);
+            return (await r.json()).features || [];
+          };
+          // цифра в запросе — скорее всего адрес; иначе ищем ещё и отдельно среди заведений
+          const answers = await Promise.allSettled(/\d/.test(q) ? [ask(url)] : [ask(url + PUB_TAGS), ask(url)]);
+          if (signal.aborted) return;
+          if (answers.every(a => a.status === 'rejected')) throw answers[0].reason;
+          const seen = new Set();
+          const features = answers.flatMap(a => a.value || []).filter(f => {
+            const [lng, lat] = f.geometry.coordinates;
+            const id = `${(f.properties || {}).name || ''}|${lat.toFixed(3)}|${lng.toFixed(3)}`.toLowerCase();
+            return !seen.has(id) && seen.add(id);
+          });
           // ранжирование: с номером дома в запросе — сначала точные адреса, иначе — бары и пивные
           const nums = q.match(/\d+/g) || [];
           const score = r => (nums.length
             ? (nums.some(n => new RegExp(`\\b${n}\\b`).test(r.street)) ? 3 : 0) + (r.name && !r.drink ? -2 : 0)
             : (r.drink ? 2 : 0) + (r.name && !r.drink ? -1 : 0));
-          res = (data.features || []).filter(f => (f.properties || {}).countrycode === 'CZ').map(toPlace)
-            .map((r, i) => ({ r, i, s: score(r) })).sort((a, b) => b.s - a.s || a.i - b.i).map(x => x.r).slice(0, 6);
+          res = features.filter(f => (f.properties || {}).countrycode === 'CZ').map(toPlace)
+            .map((r, i) => ({ r, i, s: score(r) })).sort((a, b) => b.s - a.s || a.i - b.i).map(x => x.r).slice(0, 8);
           geoCache.set(key, res);
         }
         if (!state.geo || state.geo.query !== q) return; // человек уже печатает дальше
@@ -685,6 +738,7 @@
 
   function clearAddMode() {
     state.pendingPoint = null;
+    state.brandOwn = false;
     if (pendingMarker) { map.removeLayer(pendingMarker); pendingMarker = null; }
   }
 
@@ -1068,6 +1122,40 @@
     </div>`;
   }
 
+  // ---------- марки пива ----------
+  const OTHER_BRAND = '__other';
+  const POPULAR_FROM = 3;    // столько разных людей добавили одно и то же пиво — оно появляется в общем списке
+  // «  matuska» и «Matuška» — одно и то же пиво
+  const brandKey = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const splitBrands = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+
+  function popularBrands() {
+    const known = new Set(BRANDS.map(brandKey));
+    const found = new Map();   // ключ → { люди, варианты написания }
+    state.pubs.forEach(p => {
+      if (!p.addedBy) return;
+      splitBrands(p.brand).forEach(name => {
+        const k = brandKey(name);
+        if (!k || known.has(k)) return;
+        if (!found.has(k)) found.set(k, { people: new Set(), names: {} });
+        const f = found.get(k);
+        f.people.add(p.addedBy);
+        f.names[name] = (f.names[name] || 0) + 1;
+      });
+    });
+    return [...found.values()].filter(f => f.people.size >= POPULAR_FROM)
+      .sort((a, b) => b.people.size - a.people.size).slice(0, 15)
+      .map(f => Object.keys(f.names).sort((a, b) => f.names[b] - f.names[a])[0]);
+  }
+  // если такое пиво уже есть в базе, берём готовое написание — тогда одинаковые названия складываются
+  function tidyBrand(text) {
+    const name = String(text || '').replace(/[\s,]+/g, ' ').trim();
+    const k = brandKey(name);
+    if (!k) return '';
+    const all = BRANDS.concat(...state.pubs.map(p => splitBrands(p.brand)));
+    return all.find(b => brandKey(b) === k) || name[0].toUpperCase() + name.slice(1);
+  }
+
   function viewAdd() {
     return `<div class="view">
       <button class="btn btn-ghost" data-action="add-cancel">${t('cancel')}</button>
@@ -1081,10 +1169,12 @@
       <label class="field">${t('f_city')}<input id="aCity" class="input" maxlength="40" placeholder="Praha"></label>
       <label class="field">${t('f_brand')}
         <select id="aBrand" class="select">
-          ${BRANDS.map(b => `<option>${esc(b)}</option>`).join('')}
-          <option value="">${t('f_brand_other')}</option>
+          ${BRANDS.concat(popularBrands()).map(b => `<option>${esc(b)}</option>`).join('')}
+          <option value="${OTHER_BRAND}">${t('brand_own')}</option>
+          <option value="">${t('brand_unsure')}</option>
         </select>
       </label>
+      <label class="field" id="brandOwn" ${state.brandOwn ? '' : 'hidden'}>${t('f_brand_own')}<input id="aBrandOwn" class="input" maxlength="40" autocomplete="off" placeholder="${t('f_brand_own_ph')}"></label>
       <label class="check"><input type="checkbox" id="aTank"> <span>${t('f_tank_confirm')}</span></label>
       <button class="btn btn-primary" data-action="add-save">${t('add_to_map')}</button>
     </div>`;
@@ -1113,7 +1203,31 @@
     </div>`;
   }
 
+  // «Забыл пароль»: код из письма → новый пароль.
+  // Код, а не ссылка: ссылка из письма открыла бы Safari, а не приложение на iPhone.
+  function viewReset() {
+    const r = state.reset;
+    const step = r.step === 'email' ? `
+      <p class="muted">${t('reset_text')}</p>
+      <label class="field">${t('f_email')}<input id="pEmail" class="input" type="email" autocomplete="email" placeholder="you@example.com" value="${esc(r.email)}"></label>
+      <button class="btn btn-primary mt" data-action="reset-send">${t('reset_send')}</button>` : `
+      <div class="note">${r.verified ? t('reset_code_ok') : t('reset_sent', { email: esc(r.email) })}</div>
+      ${r.verified ? '' : `<label class="field">${t('f_code')}<input id="pCode" class="input" inputmode="numeric" autocomplete="one-time-code" maxlength="12"></label>`}
+      <label class="field">${t('f_new_password')}<input id="pNewPassword" class="input" type="password" autocomplete="new-password" placeholder="${t('f_password_ph')}"></label>
+      <div class="row wrap mt">
+        <button class="btn btn-primary" data-action="reset-save">${t('reset_save')}</button>
+        ${r.verified ? '' : `<button class="btn" data-action="reset-send">${t('reset_again')}</button>`}
+      </div>`;
+    return `<div class="view">
+      <h3 class="reset-h">${t('reset_h')}</h3>
+      ${step}
+      <p><button class="btn btn-ghost" data-action="auth-mode" data-mode="login">${t('reset_back')}</button></p>
+      ${legalLinks()}
+    </div>`;
+  }
+
   function viewAuth() {
+    if (state.authMode === 'reset' && state.reset) return viewReset();
     const signup = state.authMode === 'signup';
     return `<div class="view">
       ${state.pendingFriendCode ? `<div class="note" style="margin:0 0 12px">${t('invited_note')}</div>` : ''}
@@ -1131,6 +1245,7 @@
       <label class="field">${t('f_password')}<input id="pPassword" class="input" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? t('f_password_ph') : ''}"></label>
       ${signup ? `<label class="check"><input type="checkbox" id="p18"> <span>${t('f_18', { terms: `<a href="${SITE}terms.html" target="_blank" rel="noopener">${t('terms_word')}</a>` })}</span></label>` : '<div class="mt"></div>'}
       <button class="btn btn-primary" data-action="${signup ? 'signup' : 'login'}">${t(signup ? 'create_profile' : 'login_btn')}</button>
+      ${signup || !cfg.passwordReset ? '' : `<button class="btn btn-ghost btn-forgot" data-action="forgot">${t('forgot_btn')}</button>`}
       ${installCard()}
       ${legalLinks()}
     </div>`;
@@ -1315,7 +1430,8 @@
   let lastViewKey = '';
   function renderView() {
     const view = $('#view');
-    const key = state.tab + ':' + state.view + ':' + state.selectedId + ':' + !!state.user + ':' + state.authMode;
+    const key = state.tab + ':' + state.view + ':' + state.selectedId + ':' + !!state.user + ':' + state.authMode
+      + (state.reset ? ':' + state.reset.step : '');
     const sameScreen = key === lastViewKey;
 
     // сохраняем то, что человек успел ввести, чтобы обновление не стёрло форму
@@ -1366,6 +1482,9 @@
     $('#tagline').textContent = t('tagline');
     $('#map').setAttribute('aria-label', t('map_label'));
     $('#addHint').textContent = t('add_hint');
+    const all = $('#mapAll');
+    all.title = t('map_all');
+    all.setAttribute('aria-label', t('map_all'));
     // вкладка: значок сверху, подпись снизу — так четыре вкладки помещаются на узком телефоне
     document.querySelectorAll('.tabs button').forEach(b => {
       const label = t('tab_' + b.dataset.tab);
@@ -1500,6 +1619,10 @@
       if (ok) toast(t('ev_deleted'));
     },
     'geo-pick': el => pickGeo(Number(el.dataset.i)),
+    'geo-google'() {   // ссылка откроется сама, а название сразу переносим в форму
+      const name = document.getElementById('aName');
+      if (name && !name.value && state.geo && !/\d/.test(state.geo.query)) name.value = state.geo.query;
+    },
     back() { state.view = 'list'; state.selectedId = null; state.geo = null; render(); },
     checkin: el => checkIn(el.dataset.id),
     drink: el => addDrink(parseFloat(el.dataset.size), el.dataset.kind),
@@ -1528,7 +1651,9 @@
       const name = value('aName');
       if (!state.pendingPoint) return toast(t('add_hint'));
       if (!name) return toast(t('enter_name'));
-      if (isOffensive(name, value('aAddress'), value('aCity'))) return toast(t('err_offensive'));
+      const brand = value('aBrand') === OTHER_BRAND ? tidyBrand(value('aBrandOwn')) : value('aBrand');
+      if (!brand && value('aBrand') === OTHER_BRAND) return toast(t('enter_brand'));
+      if (isOffensive(name, value('aAddress'), value('aCity'), brand)) return toast(t('err_offensive'));
       if (!checked('aTank')) return toast(t('only_tank_places'));
       let newId = null;
       const ok = await withBusy(async () => {
@@ -1536,7 +1661,7 @@
           name,
           address: value('aAddress') || null,
           city: value('aCity') || null,
-          brand: value('aBrand') || null,
+          brand: brand || null,
           lat: Math.round(state.pendingPoint.lat * 1e6) / 1e6,
           lng: Math.round(state.pendingPoint.lng * 1e6) / 1e6,
         }).select('id').single());
@@ -1565,7 +1690,56 @@
       state.pickedEmoji = el.dataset.e;
       document.querySelectorAll('.emoji').forEach(b => b.setAttribute('aria-pressed', b.dataset.e === state.pickedEmoji));
     },
-    'auth-mode'(el) { state.authMode = el.dataset.mode; state.notice = ''; render(); },
+    'auth-mode'(el) {
+      // код уже принят, но пароль не сменили и ушли назад — вход по коду не оставляем
+      if (state.reset && state.reset.verified) sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      state.reset = null;
+      state.authMode = el.dataset.mode;
+      state.notice = '';
+      render();
+    },
+    forgot() {
+      state.reset = { step: 'email', email: value('pEmail'), sentAt: 0, hold: false, verified: false };
+      state.authMode = 'reset';
+      state.notice = '';
+      render();
+    },
+    async 'reset-send'() {
+      const r = state.reset;
+      const email = r.step === 'email' ? value('pEmail') : r.email;
+      if (!/^\S+@\S+\.\S+$/.test(email)) return toast(t('err_email'));
+      if (r.step === 'code' && Date.now() - r.sentAt < 60 * 1000) return toast(t('reset_wait')); // Supabase шлёт не чаще письма в минуту
+      const ok = await withBusy(async () => {
+        await call(sb.auth.resetPasswordForEmail(email));
+        Object.assign(r, { step: 'code', email, sentAt: Date.now() });
+      });
+      if (ok) toast(t('reset_sent_toast'));
+    },
+    async 'reset-save'() {
+      const r = state.reset;
+      const code = r.verified ? '' : value('pCode').replace(/\D/g, '');
+      const password = document.getElementById('pNewPassword').value;
+      if (!r.verified && code.length < 6) return toast(t('reset_enter_code'));
+      if (password.length < 6) return toast(t('err_short_pw'));
+      let user = null;
+      const ok = await withBusy(async () => {
+        if (!r.verified) {
+          r.hold = true;   // код сразу открывает вход; профиль покажем, только когда пароль сменится
+          try { user = (await call(sb.auth.verifyOtp({ email: r.email, token: code, type: 'recovery' }))).user; }
+          catch (e) { r.hold = false; throw e; }
+          r.verified = true;
+          r.user = user;
+        }
+        try { await call(sb.auth.updateUser({ password })); }
+        catch (e) { if (e.code !== 'same_password') throw e; }  // ввели прежний пароль — он и так подходит
+      });
+      if (!ok) return;
+      user = r.user;
+      state.reset = null;
+      state.authMode = 'login';
+      await setUser(user);
+      toast(t('reset_done'));
+    },
     async signup() {
       const name = value('pName'), email = value('pEmail'), password = document.getElementById('pPassword').value;
       if (!name) return toast(t('enter_nick'));
@@ -1637,7 +1811,7 @@
   };
 
   // действия, которые нельзя запускать, пока предыдущее ещё идёт
-  const EXCLUSIVE = new Set(['checkin', 'end', 'vote', 'add-save', 'signup', 'login', 'delete-me', 'remove-friend', 'visibility', 'set-avatar', 'event-save', 'event-delete',
+  const EXCLUSIVE = new Set(['checkin', 'end', 'vote', 'add-save', 'signup', 'login', 'forgot', 'auth-mode', 'reset-send', 'reset-save', 'delete-me', 'remove-friend', 'visibility', 'set-avatar', 'event-save', 'event-delete',
     'report', 'block-user', 'unblock']);
 
   document.addEventListener('click', e => {
@@ -1646,7 +1820,7 @@
     const name = el.dataset.action;
     const fn = actions[name];
     if (!fn) return;
-    e.preventDefault();
+    if (!el.matches('a[href^="http"]')) e.preventDefault();   // внешние ссылки открываются как обычно
     if (state.busy && EXCLUSIVE.has(name)) return;
     if (state.armed && !['delete-me', 'remove-friend', 'event-delete', 'report', 'block-user'].includes(name)) state.armed = null;
     fn(el, e);
@@ -1657,10 +1831,18 @@
       e.target.click();
     }
     if (e.key === 'Enter' && e.target.matches('#pPassword') && !state.busy) actions[state.authMode === 'signup' ? 'signup' : 'login']();
+    if (e.key === 'Enter' && e.target.matches('#pEmail') && state.authMode === 'reset' && !state.busy) actions['reset-send']();
+    if (e.key === 'Enter' && e.target.matches('#pCode, #pNewPassword') && !state.busy) actions['reset-save']();
     if (e.key === 'Enter' && e.target.matches('#friendCode')) actions['add-friend']();
   });
   // смена языка: запоминаем выбор и перерисовываем всё (введённый текст в полях сохраняется)
   document.addEventListener('change', e => {
+    if (e.target.id === 'aBrand') {   // «Другое» — открываем поле для своего названия
+      state.brandOwn = e.target.value === OTHER_BRAND;
+      $('#brandOwn').hidden = !state.brandOwn;
+      if (state.brandOwn) $('#aBrandOwn').focus();
+      return;
+    }
     if (e.target.id !== 'lang') return;
     I18N.set(e.target.value);
     render();
@@ -1675,7 +1857,11 @@
       geoQuery(e.target.value, 'add');
     }
   });
-  window.addEventListener('resize', () => map.invalidateSize());
+  window.addEventListener('resize', () => {
+    const whole = wholeMap;
+    map.invalidateSize();
+    if (whole) showWholeMap();   // повернули телефон — страна снова помещается целиком
+  });
 
   // установка как приложение: Chrome/Android сообщает, что сайт можно установить
   window.addEventListener('beforeinstallprompt', e => {
@@ -1695,7 +1881,19 @@
 
   // ---------- старт ----------
   async function boot() {
-    // iPhone-приложение: светлый текст в строке состояния (шапка у нас тёмная)
+    // Android: системная кнопка «Назад» возвращает на шаг назад, а с главного экрана сворачивает приложение
+    const app = plugin('App');
+    if (app && window.Capacitor.getPlatform() === 'android') {
+      app.addListener('backButton', () => {
+        if (!state.adult) return app.minimizeApp();
+        if (state.tab === 'me' && state.authMode === 'reset') return actions['auth-mode']({ dataset: { mode: 'login' } });
+        if (state.tab !== 'pubs') { state.tab = 'pubs'; return render(); }
+        if (state.view === 'add') return actions['add-cancel']();
+        if (state.view !== 'list') return actions.back();
+        app.minimizeApp();
+      });
+    }
+    // приложение: светлый текст в строке состояния (шапка у нас тёмная)
     const bar = plugin('StatusBar');
     if (bar) bar.setStyle({ style: 'DARK' }).catch(() => {});
     render();
@@ -1722,6 +1920,7 @@
       // вход/выход в другой вкладке или истёкшая сессия; проверяем ещё раз после паузы,
       // чтобы не грузить данные дважды, когда вход уже обработан кнопкой
       setTimeout(() => {
+        if (state.reset && state.reset.hold) return;   // идёт сброс пароля
         const id = user ? user.id : null;
         if (id !== (me() || null)) setUser(user);
       }, 0);

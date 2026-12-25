@@ -6,4 +6,6 @@
 window.TANKOVKA_CONFIG = {
   supabaseUrl: 'https://xbjculwalwtgcimdobej.supabase.co',
   supabaseKey: 'sb_publishable_Q7jrJCG7XojqWsV9JzLtTA_NN7tCwLq',
+  // кнопка «Забыли пароль?»: включить, когда в Supabase настроена отправка писем (SMTP)
+  passwordReset: false,
 };
