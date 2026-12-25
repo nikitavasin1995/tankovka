@@ -259,6 +259,8 @@ a { color: var(--amber-dark); }
   width: 42px; height: 42px; border-radius: 10px;
   border: 1px solid var(--line); background: #fff; font-size: 22px;
 }
+.mug { display: block; width: 1.4em; height: 1.4em; margin: auto; }
+.emoji { padding: 0; }
 .emoji[aria-pressed="true"] { border: 2px solid var(--amber); background: var(--cream); }
 
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }

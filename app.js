@@ -21,7 +21,10 @@
     'Budějovický Budvar', 'Krušovice', 'Bernard', 'Svijany'];
   // аватары — только алкоголь (все такие эмодзи, что есть в Unicode).
   // Старые аватары у пользователей сохраняются, пока они сами их не сменят.
-  const AVATARS = ['🍺', '🍻', '🥃', '🍷', '🥂', '🍾', '🍸', '🍹', '🍶'];
+  const AVATARS = ['🍺', '🍻', '🥃', '🍷', '🥂', '🍾', '🍸', '🍹', '🍶', ...(window.MUG_AVATARS || [])];   // эмодзи и свои кружки из mugs.js
+  const mugOf = e => (window.mugSvg ? window.mugSvg(e) : '');
+  const face = e => mugOf(e) || esc(e);                       // как аватар выглядит на экране
+  const faceName = e => (mugOf(e) ? `🍺 ${window.mugIndex(e) + 1}` : e);   // как его прочитает экранный диктор
   const PENDING_FRIEND_KEY = 'tk.pendingFriend';
   const ADULT_KEY = 'tk.adult';               // «мне есть 18» — спрашиваем один раз при первом запуске
   const SITE = 'https://natankovano.cz/';     // адрес сайта: ссылки-приглашения и правила
@@ -485,19 +488,21 @@
 
   // ---------- карта ----------
   const CZ_BOUNDS = [[48.55, 12.09], [51.06, 18.86]];
-  const map = L.map('map', { zoomControl: false }).setView([49.85, 15.4], 7);
-  // вся Чехия целиком: на телефоне подбираем масштаб точнее, чтобы страна заняла всю ширину
-  let wholeMap = false;
-  function showWholeMap() {
+  const PRAHA_BOUNDS = [[50.04, 14.34], [50.112, 14.535]];
+  const map = L.map('map', { zoomControl: false }).setView([50.08, 14.43], 12);
+  // при открытии показываем Прагу (там больше половины пивных), вся Чехия — по кнопке с рамкой;
+  // на телефоне подбираем масштаб точнее, чтобы область заняла всю ширину
+  let fitted = null;   // какую область показываем целиком, пока карту не сдвинули рукой
+  function fitArea(bounds) {
     const { x, y } = map.getSize();
     if (!x || !y) return;
     const snap = map.options.zoomSnap;
     if (x < 600) map.options.zoomSnap = 0.1;
-    map.fitBounds(CZ_BOUNDS, { animate: false, padding: [4, 4] });
+    map.fitBounds(bounds, { animate: false, padding: [4, 4] });
     map.options.zoomSnap = snap;
-    wholeMap = true;
+    fitted = bounds;
   }
-  map.on('movestart zoomstart', () => { wholeMap = false; });
+  map.on('movestart zoomstart', () => { fitted = null; });
   // кнопки справа вверху: там Польша, а слева они закрывали бы пивные у Карловых Вар
   L.control.zoom({ position: 'topright' }).addTo(map);
   const allControl = L.control({ position: 'topright' });
@@ -505,11 +510,11 @@
     const box = L.DomUtil.create('div', 'leaflet-bar');
     box.innerHTML = `<a href="#" id="mapAll" class="map-all" role="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></a>`;
     L.DomEvent.disableClickPropagation(box);
-    L.DomEvent.on(box, 'click', e => { L.DomEvent.preventDefault(e); showWholeMap(); });
+    L.DomEvent.on(box, 'click', e => { L.DomEvent.preventDefault(e); fitArea(CZ_BOUNDS); });
     return box;
   };
   allControl.addTo(map);
-  showWholeMap();
+  fitArea(PRAHA_BOUNDS);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -1029,7 +1034,7 @@
     const hidden = vis === 'nobody';
     const attrs = opts.clickable ? `role="button" tabindex="0" data-action="select-pub" data-id="${esc(d.pubId)}"` : '';
     return `<li class="item" ${attrs}>
-      <div class="ico ${d.isMe ? 'ico-me' : ''}">${esc(d.emoji)}</div>
+      <div class="ico ${d.isMe ? 'ico-me' : ''}">${face(d.emoji)}</div>
       <div class="main">
         <div class="title">${d.isMe ? t('you') : esc(d.name)} ${hidden ? `<span class="badge">${t('hidden_badge')}</span>` : ''}${vis === 'everyone' ? `<span class="badge badge-public">${t('seen_by_all')}</span>` : ''}${d.isPublic ? `<span class="badge badge-public">${t('not_friend_badge')}</span>` : ''}</div>
         <div class="sub">${opts.showPub ? esc(pub.name) + ' · ' : ''}${t('since', { time: fmtTime(d.since) })}</div>
@@ -1239,7 +1244,7 @@
       ${signup ? `
         <label class="field">${t('f_nick')}<input id="pName" class="input" maxlength="24" autocomplete="nickname" placeholder="${t('f_nick_ph')}"></label>
         <div class="field">${t('f_avatar')}
-          <div class="emojis">${AVATARS.map(e => `<button class="emoji" data-action="pick-emoji" data-e="${e}" aria-pressed="${e === state.pickedEmoji}" aria-label="${t('f_avatar_aria', { e })}">${e}</button>`).join('')}</div>
+          <div class="emojis">${AVATARS.map(e => `<button class="emoji" data-action="pick-emoji" data-e="${e}" aria-pressed="${e === state.pickedEmoji}" aria-label="${t('f_avatar_aria', { e: faceName(e) })}">${face(e)}</button>`).join('')}</div>
         </div>` : ''}
       <label class="field">${t('f_email')}<input id="pEmail" class="input" type="email" autocomplete="email" placeholder="you@example.com"></label>
       <label class="field">${t('f_password')}<input id="pPassword" class="input" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? t('f_password_ph') : ''}"></label>
@@ -1313,7 +1318,7 @@
     const status = pub ? t('friend_at', { pub: esc(pub.name), c: countText(s.drinks) }) : t('friend_not_at_pub');
     const armed = state.armed === 'remove:' + f.id;
     return `<li class="item">
-      <div class="ico">${esc(f.emoji)}</div>
+      <div class="ico">${face(f.emoji)}</div>
       <div class="main"><div class="title">${esc(f.name)}</div><div class="sub">${status}</div></div>
       <button class="btn btn-ghost btn-danger" data-action="remove-friend" data-id="${esc(f.id)}">${t(armed ? 'sure_q' : 'remove')}</button>
       ${moreBtn(f.id)}
@@ -1325,7 +1330,7 @@
     return `<div class="card">
       <h3>${t('blocked_h', { n: state.blocks.length })}</h3>
       <ul class="list">${state.blocks.map(b => `<li class="item">
-        <div class="ico">${esc(b.emoji)}</div>
+        <div class="ico">${face(b.emoji)}</div>
         <div class="main"><div class="title">${esc(b.name)}</div></div>
         <button class="btn btn-ghost" data-action="unblock" data-id="${esc(b.id)}">${t('unblock')}</button>
       </li>`).join('')}</ul>
@@ -1345,12 +1350,12 @@
 
     return `<div class="view">
       <div class="profile">
-        <button class="avatar avatar-btn" data-action="avatar-edit" aria-expanded="${state.editAvatar}" title="${t('change_avatar')}" aria-label="${t('change_avatar')}">${esc(p.emoji)}<span class="avatar-pen" aria-hidden="true">✎</span></button>
+        <button class="avatar avatar-btn" data-action="avatar-edit" aria-expanded="${state.editAvatar}" title="${t('change_avatar')}" aria-label="${t('change_avatar')}">${face(p.emoji)}<span class="avatar-pen" aria-hidden="true">✎</span></button>
         <div><div class="title" style="font-size:18px">${esc(p.name)}</div><div class="muted">${t('member_since', { date: fmtDate(p.created_at) })}</div></div>
       </div>
       ${state.editAvatar ? `<div class="card">
           <h3>${t('change_avatar')}</h3>
-          <div class="emojis">${AVATARS.map(e => `<button class="emoji" data-action="set-avatar" data-e="${e}" aria-pressed="${e === p.emoji}" aria-label="${t('f_avatar_aria', { e })}">${e}</button>`).join('')}</div>
+          <div class="emojis">${AVATARS.map(e => `<button class="emoji" data-action="set-avatar" data-e="${e}" aria-pressed="${e === p.emoji}" aria-label="${t('f_avatar_aria', { e: faceName(e) })}">${face(e)}</button>`).join('')}</div>
         </div>` : ''}
 
       ${s && sp ? `<div class="card card-session">
@@ -1858,9 +1863,9 @@
     }
   });
   window.addEventListener('resize', () => {
-    const whole = wholeMap;
+    const area = fitted;
     map.invalidateSize();
-    if (whole) showWholeMap();   // повернули телефон — страна снова помещается целиком
+    if (area) fitArea(area);   // повернули телефон — область снова помещается целиком
   });
 
   // установка как приложение: Chrome/Android сообщает, что сайт можно установить
